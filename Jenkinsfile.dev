@@ -1,18 +1,22 @@
 pipeline {
     agent any
 
-    environment {
-        PYTHON = "/home/odoo/.virtualenvs/odoo19/bin/python3"
-        ODOOLINT = "/home/odoo/.virtualenvs/odoo19/bin/odoolint"
-        ODOO_BIN = "/home/odoo/workspace/odoo/odoo_19/odoo-bin"
-        ODOO_CONFIG = "/home/odoo/workspace/odoo/odoo_19/odoo_19.conf"
-        ODOO_LOG = "/home/odoo/workspace/odoo/odoo_19/odoo.log"
-        DATABASE = "test"
-        SOURCE_DIR = "/home/odoo/workspace/internal_project"
-        REQUIREMENTS_FILE = "requirements.txt"
-        PYLINT_MIN_SCORE = "3.0"
-        ODOO_PORT = "8069"
-    }
+	environment {
+	    PYTHON = "/home/odoo/.virtualenvs/odoo_19/bin/python"
+	    ODOOLINT = "/home/odoo/.virtualenvs/odoo_19/bin/odoolint"
+
+	    ODOO_BIN = "/home/odoo/workspace/odoo/19c/odoo-bin"
+	    ODOO_CONFIG = "/home/odoo/workspace/odoo/19c/odoo_19.conf"
+	    ODOO_LOG = "/var/log/odoo19/odoo.log"
+
+	    DATABASE = "odoo_19_test"
+
+	    SOURCE_DIR = "/home/odoo/workspace/project/internal_project"
+	    REQUIREMENTS_FILE = "requirements.txt"
+
+	    PYLINT_MIN_SCORE = "3.0"
+	    ODOO_PORT = "8069"
+	}
 
     stages {
 
@@ -306,11 +310,11 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-                    sudo -n systemctl stop odoo
+                    sudo -n systemctl stop odoo19
 
-                    if sudo -n systemctl is-active --quiet odoo; then
+                    if sudo -n systemctl is-active --quiet odoo19; then
                         echo "ERROR: Odoo is still running."
-                        sudo -n systemctl status odoo --no-pager || true
+                        sudo -n systemctl status odoo19 --no-pager || true
                         exit 1
                     fi
                 '''
@@ -349,11 +353,11 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-                    sudo -n systemctl start odoo
+                    sudo -n systemctl start odoo19
 
                     for i in $(seq 1 30)
                     do
-                        if sudo -n systemctl is-active --quiet odoo; then
+                        if sudo -n systemctl is-active --quiet odoo19; then
                             echo "Odoo service is active."
                             exit 0
                         fi
@@ -361,7 +365,7 @@ pipeline {
                         sleep 1
                     done
 
-                    sudo -n systemctl status odoo --no-pager || true
+                    sudo -n systemctl status odoo19 --no-pager || true
                     tail -100 "${ODOO_LOG}" || true
                     exit 1
                 '''
@@ -378,7 +382,7 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-                    sudo -n systemctl is-active --quiet odoo
+                    sudo -n systemctl is-active --quiet odoo19
 
                     for i in $(seq 1 30)
                     do
@@ -389,7 +393,7 @@ pipeline {
                         sleep 1
                     done
 
-                    sudo -n systemctl status odoo --no-pager || true
+                    sudo -n systemctl status odoo19 --no-pager || true
                     tail -100 "${ODOO_LOG}" || true
                     exit 1
                 '''
