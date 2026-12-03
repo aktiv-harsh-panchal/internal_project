@@ -1,6 +1,5 @@
 
 pipeline {
-
     agent any
 
     options {
@@ -9,23 +8,25 @@ pipeline {
         disableConcurrentBuilds()
     }
 
-	environment {
-	    GITHUB_BRANCH = "staging"
+    environment {
+        GITHUB_BRANCH = "staging"
 
-	    PYTHON = "/home/odoo/.virtualenvs/odoo_19/bin/python"
+        PYTHON = "/home/odoo/.virtualenvs/odoo_19/bin/python"
 
-	    ODOO_BIN = "/home/odoo/workspace/odoo/19c/odoo-bin"
-	    ODOO_CONFIG = "/home/odoo/workspace/odoo/19c/odoo_19.conf"
-	    ODOO_LOG = "systemd journal (odoo19)"
+        ODOO_BIN = "/home/odoo/workspace/odoo/19c/odoo-bin"
+        ODOO_CONFIG = "/home/odoo/workspace/odoo/19c/odoo_19.conf"
+        ODOO_LOG = "systemd journal (odoo19)"
 
-	    DATABASE = "odoo_19_test"
+        DATABASE = "odoo_19_test"
 
-	    SOURCE_DIR = "/home/odoo/workspace/project/internal_project"
-	    REQUIREMENTS_FILE = "requirements.txt"
+        SOURCE_DIR = "/home/odoo/workspace/project/internal_project"
+        REQUIREMENTS_FILE = "requirements.txt"
 
-	    PYLINT_MIN_SCORE = "3.0"
-	    ODOO_PORT = "8069"
-	}
+        PYLINT_MIN_SCORE = "3.0"
+        ODOO_PORT = "8069"
+
+        ODOO_STOPPED = "false"
+    }
 
     stages {
 
@@ -68,18 +69,29 @@ pipeline {
 
         stage('Git Information') {
             steps {
+                echo "=========================================="
+                echo "GIT INFORMATION"
+                echo "=========================================="
+
                 sh '''
                     set -e
 
+                    echo "Branch:"
+                    git branch --show-current
+
+                    echo ""
                     echo "Current commit:"
                     git rev-parse HEAD
 
+                    echo ""
                     echo "Commit message:"
                     git log -1 --pretty=%B
 
+                    echo ""
                     echo "Commit author:"
                     git log -1 --pretty=format:'%an <%ae>'
 
+                    echo ""
                     echo "Remote:"
                     git remote -v
                 '''
@@ -101,14 +113,37 @@ pipeline {
                     ).trim()
 
                     def githubUrl = remoteUrl
-                        .replaceFirst(/^git@github\.com:/, 'https://github.com/')
-                        .replaceFirst(/^ssh:\/\/git@github\.com\//, 'https://github.com/')
-                        .replaceFirst(/\.git$/, '')
 
-                    env.GITHUB_COMMIT_URL = "${githubUrl}/commit/${env.COMMIT_SHA}"
+                    if (githubUrl.startsWith('git@github.com:')) {
+                        githubUrl = 'https://github.com/' +
+                            githubUrl.substring('git@github.com:'.length())
+                    } else if (githubUrl.startsWith('ssh://git@github.com/')) {
+                        githubUrl = 'https://github.com/' +
+                            githubUrl.substring('ssh://git@github.com/'.length())
+                    }
 
+                    githubUrl = githubUrl.replaceAll('/+$', '')
+
+                    if (githubUrl.endsWith('.git')) {
+                        githubUrl = githubUrl.substring(
+                            0,
+                            githubUrl.length() - 4
+                        )
+                    }
+
+                    if (githubUrl.startsWith('https://github.com/')) {
+                        env.GITHUB_COMMIT_URL =
+                            "${githubUrl}/commit/${env.COMMIT_SHA}"
+                    } else {
+                        env.GITHUB_COMMIT_URL = ''
+                        echo "WARNING: Remote is not a supported GitHub URL."
+                    }
+
+                    echo "------------------------------------------"
+                    echo "Commit SHA: ${env.COMMIT_SHA}"
                     echo "Commit author email: ${env.COMMIT_AUTHOR_EMAIL}"
-                    echo "GitHub commit URL: ${env.GITHUB_COMMIT_URL}"
+                    echo "GitHub commit URL: ${env.GITHUB_COMMIT_URL ?: 'Not available'}"
+                    echo "------------------------------------------"
                 }
             }
         }
@@ -202,15 +237,6 @@ pipeline {
 
                     def requirementsExists = fileExists(env.REQUIREMENTS_FILE)
 
-                    /*
-                     * Dependency checks run when:
-                     * 1. requirements.txt changes, or
-                     * 2. An Odoo manifest changes and requirements.txt exists.
-                     *
-                     * A changed requirements.txt that was deleted will still
-                     * trigger the dependency stages, where the missing file
-                     * check will fail the build.
-                     */
                     def dependencyWorkRequired =
                         requirementsChanged ||
                         (manifestChanged && requirementsExists)
@@ -274,39 +300,38 @@ pipeline {
             }
         }
 
-        
-	stage('Install Python Dependencies') {
-	    when {
-		expression {
-		    return env.DEPENDENCY_WORK_REQUIRED == 'true'
-		}
-	    }
-	    steps {
-		sh '''
-		    set -eu
+        stage('Install Python Dependencies') {
+            when {
+                expression {
+                    return env.DEPENDENCY_WORK_REQUIRED == 'true'
+                }
+            }
 
-		    echo "=========================================="
-		    echo "INSTALL PYTHON DEPENDENCIES"
-		    echo "=========================================="
+            steps {
+                sh '''
+                    set -eu
 
-		    REQUIREMENTS_PATH="${WORKSPACE}/${REQUIREMENTS_FILE}"
+                    echo "=========================================="
+                    echo "INSTALL PYTHON DEPENDENCIES"
+                    echo "=========================================="
 
-		    if [ ! -f "${REQUIREMENTS_PATH}" ]; then
-		        echo "ERROR: Requirements file not found: ${REQUIREMENTS_PATH}"
-		        exit 1
-		    fi
+                    REQUIREMENTS_PATH="${WORKSPACE}/${REQUIREMENTS_FILE}"
 
-		    echo "Installing dependencies into the Odoo Python environment..."
+                    if [ ! -f "${REQUIREMENTS_PATH}" ]; then
+                        echo "ERROR: Requirements file not found: ${REQUIREMENTS_PATH}"
+                        exit 1
+                    fi
 
-		    sudo -n -u odoo \
-		        "${PYTHON}" -m pip install \
-		        -r "${REQUIREMENTS_PATH}"
+                    echo "Installing dependencies into the Odoo Python environment..."
 
-		    echo "Dependency installation completed successfully."
-		'''
-	    }
-	}
+                    sudo -n -u odoo \
+                        "${PYTHON}" -m pip install \
+                        -r "${REQUIREMENTS_PATH}"
 
+                    echo "Dependency installation completed successfully."
+                '''
+            }
+        }
 
         stage('Pylint Check') {
             when {
@@ -447,20 +472,26 @@ pipeline {
             }
 
             steps {
-                sh '''
-                    set -e
+                script {
+                    // Mark before stopping so post always can recover
+                    // even if the stop or subsequent stages fail.
+                    env.ODOO_STOPPED = 'true'
 
-                    echo "Stopping Odoo using systemd..."
-                    sudo -n systemctl stop odoo19
+                    sh '''
+                        set -e
 
-                    if sudo -n systemctl is-active --quiet odoo19; then
-                        echo "ERROR: Odoo service is still running."
-                        sudo -n systemctl status odoo19 --no-pager || true
-                        exit 1
-                    fi
+                        echo "Stopping Odoo using systemd..."
+                        sudo -n systemctl stop odoo19
 
-                    echo "Odoo service stopped successfully."
-                '''
+                        if sudo -n systemctl is-active --quiet odoo19; then
+                            echo "ERROR: Odoo service is still running."
+                            sudo -n systemctl status odoo19 --no-pager || true
+                            exit 1
+                        fi
+
+                        echo "Odoo service stopped successfully."
+                    '''
+                }
             }
         }
 
@@ -514,32 +545,36 @@ pipeline {
             }
 
             steps {
-                sh '''
-                    set -e
+                script {
+                    sh '''
+                        set -e
 
-                    echo "Starting Odoo using systemd..."
-                    sudo -n systemctl start odoo19
+                        echo "Starting Odoo using systemd..."
+                        sudo -n systemctl start odoo19
 
-                    for i in $(seq 1 30)
-                    do
-                        if sudo -n systemctl is-active --quiet odoo19; then
-                            echo "Odoo service is active."
-                            break
+                        for i in $(seq 1 30)
+                        do
+                            if sudo -n systemctl is-active --quiet odoo19; then
+                                echo "Odoo service is active."
+                                break
+                            fi
+
+                            echo "Waiting for Odoo service... (${i}/30)"
+                            sleep 1
+                        done
+
+                        if ! sudo -n systemctl is-active --quiet odoo19; then
+                            echo "ERROR: Odoo service failed to start."
+                            sudo -n systemctl status odoo19 --no-pager || true
+                            sudo -n journalctl -u odoo19 -n 100 --no-pager || true
+                            exit 1
                         fi
 
-                        echo "Waiting for Odoo service... (${i}/30)"
-                        sleep 1
-                    done
+                        echo "Odoo service started successfully."
+                    '''
 
-                    if ! sudo -n systemctl is-active --quiet odoo19; then
-                        echo "ERROR: Odoo service failed to start."
-                        sudo -n systemctl status odoo19 --no-pager || true
-                        sudo -n journalctl -u odoo19 -n 100 --no-pager || true
-                        exit 1
-                    fi
-
-                    echo "Odoo service started successfully."
-                '''
+                    env.ODOO_STOPPED = 'false'
+                }
             }
         }
 
@@ -625,6 +660,18 @@ pipeline {
             echo "=========================================="
             echo "STAGING PIPELINE FINISHED"
             echo "=========================================="
+
+            script {
+                if (env.ODOO_STOPPED == 'true') {
+                    echo "Odoo was left stopped. Attempting recovery..."
+
+                    sh '''
+                        sudo -n systemctl start odoo19 || true
+                        sudo -n systemctl status odoo19 --no-pager || true
+                        sudo -n journalctl -u odoo19 -n 50 --no-pager || true
+                    '''
+                }
+            }
         }
 
         success {
@@ -641,13 +688,14 @@ pipeline {
             echo "Commit author: ${env.COMMIT_AUTHOR_EMAIL ?: 'Unknown'}"
 
             emailext(
-                recipientProviders: [developers()],
+                to: "${env.COMMIT_AUTHOR_EMAIL ?: ''}",
                 mimeType: 'text/html',
                 subject: "[Jenkins] SUCCESS - ${env.JOB_NAME} #${env.BUILD_NUMBER}",
                 body: """<html>
 <body>
 <p>Hello,</p>
 <p>The Jenkins staging pipeline has completed successfully.</p>
+
 <table>
 <tr><td><b>Build Status:</b></td><td>SUCCESS</td></tr>
 <tr><td><b>Job:</b></td><td>${env.JOB_NAME}</td></tr>
@@ -660,8 +708,15 @@ pipeline {
 <tr><td><b>Manifest Changed:</b></td><td>${env.MANIFEST_CHANGED ?: 'Unknown'}</td></tr>
 <tr><td><b>Dependency Work Required:</b></td><td>${env.DEPENDENCY_WORK_REQUIRED ?: 'Unknown'}</td></tr>
 </table>
-<p><b>GitHub Commit:</b> <a href="${env.GITHUB_COMMIT_URL ?: '#'}">${env.GITHUB_COMMIT_URL ?: 'Unavailable'}</a></p>
-<p><b>Jenkins Build:</b> <a href="${env.BUILD_URL}">${env.BUILD_URL}</a></p>
+
+<p><b>GitHub Commit:</b>
+<a href="${env.GITHUB_COMMIT_URL ?: '#'}">${env.GITHUB_COMMIT_URL ?: 'Unavailable'}</a>
+</p>
+
+<p><b>Jenkins Build:</b>
+<a href="${env.BUILD_URL}">${env.BUILD_URL}</a>
+</p>
+
 <p>The pipeline completed its applicable checks and deployment steps.</p>
 <p>Regards,<br>Jenkins CI/CD</p>
 </body>
@@ -687,13 +742,14 @@ pipeline {
             echo "Odoo log: ${env.ODOO_LOG}"
 
             emailext(
-                recipientProviders: [developers()],
+                to: "${env.COMMIT_AUTHOR_EMAIL ?: ''}",
                 mimeType: 'text/html',
                 subject: "[Jenkins] FAILED - ${env.JOB_NAME} #${env.BUILD_NUMBER}",
                 body: """<html>
 <body>
 <p>Hello,</p>
 <p>The Jenkins staging pipeline has <b>failed</b>.</p>
+
 <table>
 <tr><td><b>Build Status:</b></td><td>FAILED</td></tr>
 <tr><td><b>Job:</b></td><td>${env.JOB_NAME}</td></tr>
@@ -706,10 +762,21 @@ pipeline {
 <tr><td><b>Manifest Changed:</b></td><td>${env.MANIFEST_CHANGED ?: 'Unknown'}</td></tr>
 <tr><td><b>Dependency Work Required:</b></td><td>${env.DEPENDENCY_WORK_REQUIRED ?: 'Unknown'}</td></tr>
 </table>
-<p><b>GitHub Commit:</b> <a href="${env.GITHUB_COMMIT_URL ?: '#'}">${env.GITHUB_COMMIT_URL ?: 'Unavailable'}</a></p>
-<p><b>Jenkins Build:</b> <a href="${env.BUILD_URL}">${env.BUILD_URL}</a></p>
-<p><b>Failure information:</b> Check the Jenkins console output for the failed stage and error details.</p>
+
+<p><b>GitHub Commit:</b>
+<a href="${env.GITHUB_COMMIT_URL ?: '#'}">${env.GITHUB_COMMIT_URL ?: 'Unavailable'}</a>
+</p>
+
+<p><b>Jenkins Build:</b>
+<a href="${env.BUILD_URL}">${env.BUILD_URL}</a>
+</p>
+
+<p><b>Failure information:</b>
+Check the Jenkins console output for the failed stage and error details.
+</p>
+
 <p><b>Odoo log:</b> ${env.ODOO_LOG}</p>
+
 <p>Regards,<br>Jenkins CI/CD</p>
 </body>
 </html>""",
