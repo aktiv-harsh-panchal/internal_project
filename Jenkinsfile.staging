@@ -9,18 +9,23 @@ pipeline {
         disableConcurrentBuilds()
     }
 
-    environment {
-        GITHUB_BRANCH = "staging"
-        PYTHON = "/home/odoo/.virtualenvs/odoo19/bin/python3"
-        ODOO_BIN = "/home/odoo/workspace/odoo/odoo_19/odoo-bin"
-        ODOO_CONFIG = "/home/odoo/workspace/odoo/odoo_19/odoo_19.conf"
-        ODOO_LOG = "/home/odoo/workspace/odoo/odoo_19/odoo.log"
-        DATABASE = "test"
-        SOURCE_DIR = "/home/odoo/workspace/internal_project"
-        PYLINT_MIN_SCORE = "3.0"
-        ODOO_PORT = "8069"
-        REQUIREMENTS_FILE = "requirements.txt"
-    }
+	environment {
+	    GITHUB_BRANCH = "staging"
+
+	    PYTHON = "/home/odoo/.virtualenvs/odoo_19/bin/python"
+
+	    ODOO_BIN = "/home/odoo/workspace/odoo/19c/odoo-bin"
+	    ODOO_CONFIG = "/home/odoo/workspace/odoo/19c/odoo_19.conf"
+	    ODOO_LOG = "systemd journal (odoo19)"
+
+	    DATABASE = "odoo_19_test"
+
+	    SOURCE_DIR = "/home/odoo/workspace/project/internal_project"
+	    REQUIREMENTS_FILE = "requirements.txt"
+
+	    PYLINT_MIN_SCORE = "3.0"
+	    ODOO_PORT = "8069"
+	}
 
     stages {
 
@@ -446,11 +451,11 @@ pipeline {
                     set -e
 
                     echo "Stopping Odoo using systemd..."
-                    sudo -n systemctl stop odoo
+                    sudo -n systemctl stop odoo19
 
-                    if sudo -n systemctl is-active --quiet odoo; then
+                    if sudo -n systemctl is-active --quiet odoo19; then
                         echo "ERROR: Odoo service is still running."
-                        sudo -n systemctl status odoo --no-pager || true
+                        sudo -n systemctl status odoo19 --no-pager || true
                         exit 1
                     fi
 
@@ -513,11 +518,11 @@ pipeline {
                     set -e
 
                     echo "Starting Odoo using systemd..."
-                    sudo -n systemctl start odoo
+                    sudo -n systemctl start odoo19
 
                     for i in $(seq 1 30)
                     do
-                        if sudo -n systemctl is-active --quiet odoo; then
+                        if sudo -n systemctl is-active --quiet odoo19; then
                             echo "Odoo service is active."
                             break
                         fi
@@ -526,10 +531,10 @@ pipeline {
                         sleep 1
                     done
 
-                    if ! sudo -n systemctl is-active --quiet odoo; then
+                    if ! sudo -n systemctl is-active --quiet odoo19; then
                         echo "ERROR: Odoo service failed to start."
-                        sudo -n systemctl status odoo --no-pager || true
-                        tail -100 "${ODOO_LOG}" || true
+                        sudo -n systemctl status odoo19 --no-pager || true
+                        sudo -n journalctl -u odoo19 -n 100 --no-pager || true
                         exit 1
                     fi
 
@@ -553,7 +558,7 @@ pipeline {
                     set -e
 
                     echo "Checking Odoo systemd service..."
-                    sudo -n systemctl is-active --quiet odoo
+                    sudo -n systemctl is-active --quiet odoo19
 
                     for i in $(seq 1 30)
                     do
@@ -568,8 +573,8 @@ pipeline {
 
                     if ! ss -ltn | grep -q ":${ODOO_PORT} "; then
                         echo "ERROR: Odoo port ${ODOO_PORT} is not listening."
-                        sudo -n systemctl status odoo --no-pager || true
-                        tail -100 "${ODOO_LOG}" || true
+                        sudo -n systemctl status odoo19 --no-pager || true
+                        sudo -n journalctl -u odoo19 -n 100 --no-pager || true
                         exit 1
                     fi
 
@@ -608,7 +613,7 @@ pipeline {
                     done
 
                     echo "ERROR: Odoo HTTP health check failed."
-                    tail -100 "${ODOO_LOG}" || true
+                    sudo -n journalctl -u odoo19 -n 100 --no-pager || true
                     exit 1
                 '''
             }
